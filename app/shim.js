@@ -490,60 +490,18 @@
   // ---- Theme & bridge sync with Magpie host window ----
   const bridgeState = { port: window.parent !== window };
 
+  // Locked to Magpie's native LIGHT theme (owner decision: no dark theme for Media Relay).
+  // Only follows the window's accent colour and language; surfaces stay native light (--bg/--card from app.css).
   function applyTheme(theme) {
-    if (!theme || typeof theme !== "object") return;
     const root = document.documentElement;
-    if (typeof theme.dark === "boolean") {
-      root.dataset.theme = theme.dark ? "dark" : "light";
-      root.style.colorScheme = theme.dark ? "dark" : "light only";
-    }
-    if (theme.wall) root.setAttribute("data-magpie-wall", "");
-    else root.removeAttribute("data-magpie-wall");
-
+    root.dataset.theme = "light";
+    root.style.colorScheme = "light only";
+    root.removeAttribute("data-magpie-wall");
+    if (!theme || typeof theme !== "object") return;
     const toks = theme.tokens || {};
-    // Set both --magpie-* (bridge convention) and native --* variables client.css uses
-    const nativeMap = {
-      bg: "--bg", card: "--card", fg: "--fg", "fg-2": "--fg-2", muted: "--muted",
-      faint: "--faint", line: "--line", accent: "--accent", "accent-soft": "--accent-soft",
-      "accent-fg": "--accent-fg", green: "--green", red: "--red", amber: "--amber",
-      font: "--font", code: "--mono-font", pane: "--card-2",
-    };
-    for (const [k, v] of Object.entries(toks)) {
-      const s = String(v || "").trim();
-      if (!s) continue;
-      root.style.setProperty("--magpie-" + k, s);
-      if (nativeMap[k]) root.style.setProperty(nativeMap[k], s);
-      if (k === "font") {
-        root.style.fontFamily = s;
-        if (!s.includes("system-ui")) root.style.setProperty("--font", s);
-      }
-      if (k === "code") root.style.setProperty("--mono", s);
-    }
-    // Derive pill / track / card-2 shades that bridge TOKENS doesn't send explicitly, matching native app.css.
-    const dark = root.dataset.theme === "dark";
-    const hexToRgb = (c) => {
-      const m = String(c).trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
-      if (!m) return null;
-      let h = m[1];
-      if (h.length === 3) h = h.split("").map((x) => x + x).join("");
-      const n = parseInt(h, 16);
-      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-    };
-    const cardRgb = hexToRgb(toks.card || "");
-    const fgRgb = hexToRgb(toks.fg || "");
-    if (!getComputedStyle(root).getPropertyValue("--pill").trim() || toks.__fromBridge !== false) {
-      // Compute native pill relative to card surface
-      if (cardRgb && fgRgb) {
-        const mix = (alpha) => `rgba(${fgRgb[0]},${fgRgb[1]},${fgRgb[2]},${alpha})`;
-        // Only override --pill if bridge supplied tokens (so custom accent/look themes stay coherent)
-        if (toks.card || toks.pane) {
-          root.style.setProperty("--pill", dark ? "rgba(255,255,255,.06)" : "#f1f1f4");
-          root.style.setProperty("--pill-hover", dark ? "rgba(255,255,255,.1)" : "#e9e9ee");
-          root.style.setProperty("--seg-track", dark ? "rgba(255,255,255,.04)" : "#e6e6eb");
-          root.style.setProperty("--seg-thumb", dark ? "rgba(255,255,255,.15)" : "var(--card)");
-          root.style.setProperty("--seg-edge", dark ? "inset 0 .5px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.3)" : "0 1px 2px rgba(0,0,0,.14), 0 0 0 .5px rgba(0,0,0,.08)");
-        }
-      }
+    const accent = String(toks.accent || theme.accent || "").trim();
+    if (accent && !/^rgba\(0,\s*0,\s*0/.test(accent)) {
+      root.style.setProperty("--accent", accent);
     }
     if (theme.lang) {
       const next = normalizeLocale(theme.lang);
@@ -572,7 +530,7 @@
   window.__mrBridgeCall = bridgeCall;
 
   window.addEventListener("message", (ev) => {
-    if (window.parent !== window || ev.source !== window.parent) return;
+    if (window.parent === window || ev.source !== window.parent) return;
     const m = ev.data;
     if (!m || typeof m !== "object" || m.magpie !== 1) return;
     if (m.event === "theme") {
@@ -600,16 +558,10 @@
     }
   });
 
-  // Say hello to host on boot (clears host's 10s broken-page timer if still armed, and pulls fresh theme/options)
-  (async function helloHost() {
-    try {
-      const info = await bridgeCall("hello");
-      if (info && typeof info === "object") {
-        applyTheme(info);
-        window.__MR_HOST_OPTS__ = await bridgeCall("options.get").catch(() => ({}));
-      }
-    } catch {}
-  })();
+  // Locked native light theme on boot; do NOT re-send `hello` after navigation (boot.js already did).
+  try {
+    applyTheme({ tokens: boot.tokens, lang: boot.lang });
+  } catch {}
 
   // ---- Dual-form bootstrap ----
   // Form 1 (sidebar native page plugin container, magpie.page):
@@ -643,9 +595,16 @@
   }
 
   // Jump from native provider context menu ("Open in Media Relay"): switch to Providers tab & filter/highlight
-  window.__mrJumpToProvider = function (pid) {
+  window.__mrJumpToProvider = async function (pid) {
     pid = String(pid || "").trim();
     if (!pid) return;
+    let label = pid;
+    try {
+      const ov = await api("media/overview");
+      const list = [...(ov?.channels || []), ...(ov?.movableAccounts || [])];
+      const hit = list.find((c) => String(c.id || "") === pid || String(c.id || "").startsWith(pid + "#"));
+      if (hit && hit.name) label = hit.name;
+    } catch {}
     const opts = Array.from(document.querySelectorAll(".opt[data-seg]"));
     const target = opts.find((o) => o.dataset.seg === "providers") || opts.find((o) => o.dataset.seg === "models");
     if (target) target.click();
@@ -653,12 +612,12 @@
       const host = document.getElementById("mr-view") || document;
       const inp = host.querySelector('.mr-search-wrap input[type="search"], input[type="search"]');
       if (inp) {
-        inp.value = pid;
+        inp.value = label;
         inp.dispatchEvent(new Event("input", { bubbles: true }));
       }
       setTimeout(() => {
-        const rows = Array.from(host.querySelectorAll("[data-provider-id], .mr-r, .row"));
-        const row = rows.find((r) => (r.getAttribute("data-provider-id") === pid) || (r.textContent || "").includes(pid));
+        const rows = Array.from(host.querySelectorAll(".mr-r, .mr-chan-r"));
+        const row = rows.find((r) => (r.textContent || "").includes(label)) || rows[0];
         if (row) {
           row.scrollIntoView({ block: "center", behavior: "smooth" });
           row.classList.add("mr-flash-focus");

@@ -1,6 +1,6 @@
 {
   "name": "magpie-media-relay",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Media Relay (影音中转) — unified image & video studio console for Magpie, as a native Magpie page plugin.",
   "type": "module",
   "main": "./index.mjs",

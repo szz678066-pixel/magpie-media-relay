@@ -15,7 +15,7 @@
   try {
     const t = await window.magpie?.ready;
     if (t) {
-      if (typeof t.dark === "boolean") theme = t.dark ? "dark" : "light";
+      theme = "light";
       if (typeof t.lang === "string") lang = t.lang;
       if (t.tokens && typeof t.tokens === "object") tokens = t.tokens;
     }
